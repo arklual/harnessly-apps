@@ -211,7 +211,9 @@
       (d.status ? ' wf-node--' + d.status : '') +
       (this.selected === n.id ? ' wf-node--sel' : '') +
       (d.final ? ' wf-node--final' : '');
-    card.querySelector('.wf-node__profile').textContent = d.profile || '';
+    var profile = card.querySelector('.wf-node__profile');
+    profile.textContent = d.profile || '';
+    profile.title = d.profile || ''; // the whole line when the card cuts it
     card.querySelector('.wf-node__badge').textContent = d.final ? 'итог' : '';
     card.querySelector('.wf-node__label').textContent = n.label || n.id;
     card.querySelector('.wf-node__sub').textContent = d.sub || '';

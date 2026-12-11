@@ -19,6 +19,9 @@ harnessly app dev ./harnessly-apps/workflows       # сама папка: пра
 
 Коворкингу нужен фидер на машине, см. [`klodik.coworking/README.md`](klodik.coworking/README.md).
 
+В «Воркфлоу» у каждого шага может быть своя модель (Claude Code, Codex, Antigravity). Для этого нужен harnessly с
+`hl.agents.models`. На хосте без него выбор модели выключен, и все шаги идут на агенте чата.
+
 ## Проверки
 
 ```sh

@@ -298,3 +298,74 @@ test('a step chat\'s title fits the host and names the run', () => {
   const again = { ...run, steps: { ...run.steps, plan: { ...run.steps.plan, attempt: 2 } } };
   assert.ok(E.stepTitle(again, 'plan').startsWith('План (2) — '), 'a new attempt is not taken for the old chat');
 });
+
+test('a step runs on its own agent, else its profile\'s, else the chat\'s; the run keeps the choice', () => {
+  const { profiles, workflows } = library();
+  const dev = profiles.find((p) => p.key === 'developer');
+  dev.agent = { provider: 'claude', model: 'opus', effort: 'high' };
+  const wf = workflows[0];
+  const review = wf.nodes.find((n) => n.id === 'review');
+  review.agent = { provider: 'codex', model: 'gpt-6.1-sol' };
+  assert.deepEqual(E.stepAgent(wf.nodes.find((n) => n.id === 'build'), dev), { provider: 'claude', model: 'opus', effort: 'high' });
+  assert.equal(E.stepAgent(wf.nodes.find((n) => n.id === 'plan'), profiles[0]), null);
+  assert.deepEqual(E.stepAgent({ agent: { provider: ' codex ', model: '', effort: '' } }, dev), { provider: 'codex' });
+
+  const { run, snapshot } = E.newRun({ id: 'ragent123', workflow: wf, profiles, task: 'x', now: 0 });
+  const agentOf = (id) => run.nodes.find((n) => n.id === id).agent;
+  assert.deepEqual(agentOf('build'), { provider: 'claude', model: 'opus', effort: 'high' });
+  assert.deepEqual(agentOf('review'), { provider: 'codex', model: 'gpt-6.1-sol' });
+  assert.equal(agentOf('plan'), null);
+  assert.equal(run.agentsIgnored, undefined);
+  assert.deepEqual(snapshot.nodes.find((n) => n.id === 'review').agent, { provider: 'codex', model: 'gpt-6.1-sol' });
+
+  // what hl.agents.run gets: the title always, the agent only for a step that has one
+  assert.deepEqual(E.runOptions(run, 'review'), { title: E.stepTitle(run, 'review'), provider: 'codex', model: 'gpt-6.1-sol' });
+  assert.deepEqual(E.runOptions(run, 'build'), { title: E.stepTitle(run, 'build'), provider: 'claude', model: 'opus', effort: 'high' });
+  assert.deepEqual(E.runOptions(run, 'plan'), { title: E.stepTitle(run, 'plan') });
+
+  // a later change of the profile does not reach a run that has started
+  dev.agent = null;
+  assert.deepEqual(E.runOptions(run, 'build').model, 'opus');
+
+  // a step started over keeps its agent
+  const again = E.retryStep(
+    { ...run, steps: { ...run.steps, review: { ...run.steps.review, status: 'stalled' } } },
+    'review',
+  );
+  assert.equal(E.runOptions(again, 'review').model, 'gpt-6.1-sol');
+  assert.match(E.runOptions(again, 'review').title, /\(2\)/);
+});
+
+test('a host that cannot choose models runs every step on the chat\'s agent and the run says so', () => {
+  const { profiles, workflows } = library();
+  const wf = workflows[0];
+  wf.nodes[0].agent = { provider: 'codex', model: 'gpt-6.1-sol' };
+  const { run } = E.newRun({ id: 'rold12345', workflow: wf, profiles, task: 'x', now: 0, models: false });
+  assert.equal(run.agentsIgnored, true);
+  assert.ok(run.nodes.every((n) => n.agent === null));
+  assert.deepEqual(Object.keys(E.runOptions(run, wf.nodes[0].id)), ['title']);
+  // without any choice there is nothing to say
+  const plain = E.newRun({ id: 'rold67890', workflow: library().workflows[0], profiles, task: 'x', now: 0, models: false });
+  assert.equal(plain.run.agentsIgnored, undefined);
+});
+
+test('a choice that cannot be kept stops the save', () => {
+  const { profiles, workflows } = library();
+  const wf = workflows[0];
+  wf.nodes[0].agent = { provider: 'Codex!', model: 'x' };
+  assert.ok(E.workflowProblems(wf, profiles).some((p) => /неверно выбран агент/.test(p)));
+  wf.nodes[0].agent = { provider: 'codex', effort: 'loud' };
+  assert.ok(E.workflowProblems(wf, profiles).some((p) => /неверно выбрано усилие/.test(p)));
+  wf.nodes[0].agent = { provider: 'codex', model: 'm'.repeat(201) };
+  assert.ok(E.workflowProblems(wf, profiles).some((p) => /неверно выбрана модель/.test(p)));
+  wf.nodes[0].agent = null;
+  assert.deepEqual(E.workflowProblems(wf, profiles), []);
+  const p = { ...profiles[0], agent: { provider: 'claude', model: 'opus', effort: 'max' } };
+  assert.deepEqual(E.profileProblems(p), []);
+  assert.deepEqual(E.profileProblems({ ...p, agent: { model: 'opus' } }), ['Модель профиля: неверно выбран агент']);
+  assert.equal(E.agentText({ provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' }), 'codex gpt-6.1-sol high');
+  assert.equal(E.agentText({ provider: 'codex' }), 'codex (по умолчанию)');
+  assert.equal(E.agentText(null), null);
+  assert.ok(E.sameAgent({ provider: 'codex', model: 'a' }, { provider: 'codex', model: 'a', effort: '' }));
+  assert.ok(!E.sameAgent({ provider: 'codex', model: 'a' }, null));
+});

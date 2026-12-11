@@ -31,6 +31,8 @@
     runs: new Map(),
     runIds: [],
     agentList: null,
+    /** What hl.agents.run can start a chat on here ({ chat, agents }), when the host says; null until then. */
+    models: null,
     settings: { stepTimeoutMinutes: 60 },
     day: { day: '', runs: 0 },
     dayLimit: DAY_LIMIT,
@@ -67,12 +69,34 @@
   function notOn(e) {
     return /\bnot-on\b/.test(String((e && e.message) || ''));
   }
+  /** The host refused the agent or model a step asked for: no retry makes it start. */
+  const MODEL_REFUSED = /is not ready on this machine|is not on this machine|has no model|takes no effort|takes the efforts|provider is one of|does not know the models|name a model to give an effort/;
+  function modelRefused(e) {
+    return MODEL_REFUSED.test(String((e && e.message) || ''));
+  }
   function transient(e) {
-    return !notOn(e) && ['host_unavailable', 'rate_limited', 'upstream_error', 'conflict'].indexOf(code(e)) >= 0;
+    return !notOn(e) && !modelRefused(e) && ['host_unavailable', 'rate_limited', 'upstream_error', 'conflict'].indexOf(code(e)) >= 0;
+  }
+  /** A refusal of the step's agent or model, in words. */
+  function modelWords(e) {
+    const msg = String((e && e.message) || '');
+    let m = /^(\S+) is not ready on this machine: (\S+)/.exec(msg);
+    if (m) {
+      return m[2] === 'login-required'
+        ? 'Агент шага (' + M.providerLabel(m[1]) + ') не вошёл в аккаунт на этой машине'
+        : 'Агента шага (' + M.providerLabel(m[1]) + ') нет на этой машине';
+    }
+    m = /^(\S+) is not on this machine/.exec(msg);
+    if (m) return 'Агента шага (' + M.providerLabel(m[1]) + ') нет на этой машине';
+    m = /^(\S+) has no model "([^"]*)"/.exec(msg);
+    if (m) return 'Модели шага «' + m[2] + '» нет у ' + M.providerLabel(m[1]) + ' на этой машине';
+    if (/takes no effort|takes the efforts/.test(msg)) return 'Модель шага не берёт выбранное усилие: ' + msg;
+    return 'Модель шага не подходит: ' + msg;
   }
   /** What a refusal of the host means for the person, in words. */
   function words(e) {
     if (notOn(e)) return 'Приложение выключено в этом чате: откройте его окно в правой панели чата';
+    if (modelRefused(e)) return modelWords(e);
     switch (code(e)) {
       case 'quota_exceeded':
         return 'Лимит приложения на сегодня исчерпан (до ' + DAY_LIMIT + ' чатов шагов в день, сбрасывается в 00:00 UTC)';
@@ -89,6 +113,84 @@
     }
   }
   M.words = words;
+
+  // ------------------------------------------------------------------------------------------------ agents and models
+
+  const PROVIDERS = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+  const EFFORT_WORDS = { low: 'низкое', medium: 'среднее', high: 'высокое', xhigh: 'очень высокое', max: 'максимальное', ultra: 'ultra' };
+
+  M.providerLabel = function (p) {
+    return PROVIDERS[p] || p;
+  };
+  M.effortLabel = function (e) {
+    return EFFORT_WORDS[e] || e;
+  };
+  /** Whether this host starts a step's chat on a model of the app's choice (hl.agents.models). */
+  M.canChooseModels = function () {
+    return !!M.hl && M.hl.has('agents.models') && !!M.hl.agents && typeof M.hl.agents.models === 'function';
+  };
+  /** The agent CLI of the chat: the one a step without a choice runs on. */
+  M.chatProvider = function () {
+    return M.models && M.models.chat ? M.models.chat.provider : null;
+  };
+  M.loadModels = async function () {
+    if (!M.canChooseModels()) return null;
+    try {
+      const got = await M.hl.agents.models();
+      if (got && Array.isArray(got.agents)) {
+        const next = { chat: got.chat || null, agents: got.agents };
+        if (JSON.stringify(next) === JSON.stringify(M.models)) return M.models;
+        M.models = next;
+        emit('models');
+      }
+    } catch (e) {
+      console.error('workflows: agents.models', e);
+    }
+    return M.models;
+  };
+  function agentOf(provider) {
+    return (M.models ? M.models.agents : []).find(function (a) {
+      return a.provider === provider;
+    }) || null;
+  }
+  M.agentOf = agentOf;
+  function modelOf(a) {
+    const ag = a ? agentOf(a.provider) : null;
+    return ag && a.model ? ag.models.find(function (m) {
+      return m.id === a.model;
+    }) || null : null;
+  }
+  M.modelOf = modelOf;
+  /**
+   * A choice in words: «Opus», «Codex · GPT-5.5», «Opus · высокое»; null for none (the chat's agent). short leaves out
+   * the effort.
+   */
+  M.agentLabel = function (a, short) {
+    a = E.cleanAgent(a);
+    if (!a) return null;
+    const m = modelOf(a);
+    const own = M.chatProvider() === a.provider;
+    const parts = [];
+    if (!own || !a.model) parts.push(M.providerLabel(a.provider));
+    if (a.model) parts.push(m && m.label ? m.label : a.model);
+    else parts.push('по умолчанию');
+    if (!short && a.effort) parts.push(M.effortLabel(a.effort));
+    return parts.join(' · ');
+  };
+  /** Why the step's choice will not start a chat on this machine now; null when it will, or when this is not known. */
+  M.agentIssue = function (a) {
+    a = E.cleanAgent(a);
+    if (!a || !M.models) return null;
+    const ag = agentOf(a.provider);
+    if (!ag) return M.providerLabel(a.provider) + ' нет на этой машине';
+    if (ag.status === 'login-required') return M.providerLabel(a.provider) + ' не вошёл в аккаунт на этой машине';
+    if (ag.status !== 'ready') return M.providerLabel(a.provider) + ' не установлен на этой машине';
+    if (!a.model) return null;
+    const m = modelOf(a);
+    if (!m) return 'модели «' + a.model + '» нет у ' + M.providerLabel(a.provider) + ' на этой машине';
+    if (a.effort && m.efforts.indexOf(a.effort) < 0) return m.label + ' не берёт усилие «' + M.effortLabel(a.effort) + '»';
+    return null;
+  };
 
   // ------------------------------------------------------------------------------------------------ the library
 
@@ -122,7 +224,7 @@
     const profiles = S.profiles.map(function (sp) {
       const id = newId('p');
       ids[sp.key] = id;
-      return { id: id, name: sp.name, color: sp.color, description: sp.description, instructions: sp.instructions, updatedAt: now };
+      return { id: id, name: sp.name, color: sp.color, description: sp.description, instructions: sp.instructions, agent: null, updatedAt: now };
     });
     const workflows = S.workflows.map(function (sw) {
       return {
@@ -203,6 +305,7 @@
       color: p.color || 'gray',
       description: String(p.description || '').trim(),
       instructions: p.instructions.trim(),
+      agent: E.cleanAgent(p.agent),
       updatedAt: Date.now(),
     };
     return mutate('profiles', function (items) {
@@ -267,6 +370,7 @@
           inputs: n.inputs.slice(),
           final: !!n.final,
           position: n.position ? { x: Math.round(n.position.x), y: Math.round(n.position.y) } : null,
+          agent: E.cleanAgent(n.agent),
         };
       }),
       updatedAt: Date.now(),
@@ -490,6 +594,7 @@
       now: Date.now(),
       notifyChat: !!o.notifyChat,
       startedBy: o.startedBy,
+      models: M.canChooseModels(),
     });
     await ensureIgnored();
     await M.hl.files.write(E.runDir(id) + '/snapshot.json', JSON.stringify(made.snapshot, null, 1));
@@ -807,7 +912,7 @@
       const run = M.runs.get(runId);
       if (!run || run.steps[nodeId].status !== 'starting' || run.steps[nodeId].chatId) return;
       let prompt;
-      let title;
+      let opts;
       try {
         const text = await M.readText(E.runDir(runId) + '/snapshot.json');
         if (text == null) throw new Error('Пропал снимок прогона ' + E.runDir(runId) + '/snapshot.json');
@@ -817,7 +922,7 @@
         });
         if (!node) throw new Error('В снимке прогона нет шага «' + nodeId + '»');
         prompt = E.buildStepPrompt({ run: run, node: node, outputs: await outputsFor(run, node) });
-        title = E.stepTitle(run, nodeId);
+        opts = E.runOptions(run, nodeId);
       } catch (e) {
         if (transient(e)) return; // the recovery tries again
         await updateRun(runId, function (cur) {
@@ -828,7 +933,7 @@
       if (!(await holdLease())) return;
       let res;
       try {
-        res = await M.hl.agents.run(prompt, { title: title });
+        res = await M.hl.agents.run(prompt, opts);
       } catch (e) {
         // A call that timed out may still have made the chat: the recovery looks for it by its title.
         if (transient(e)) return;
@@ -839,7 +944,7 @@
       }
       await countStart();
       await updateRun(runId, function (cur) {
-        return E.markStarted(cur, nodeId, res.id, title, Date.now());
+        return E.markStarted(cur, nodeId, res.id, opts.title, Date.now());
       });
     } finally {
       inflight.delete(key);
@@ -936,7 +1041,14 @@
       description: w.description,
       steps: w.nodes.map(function (n) {
         const p = M.profileById(n.profile);
-        return { id: n.id, label: n.label, profile: p ? p.name : null, inputs: n.inputs, final: !!n.final };
+        return {
+          id: n.id,
+          label: n.label,
+          profile: p ? p.name : null,
+          model: E.agentText(E.stepAgent(n, p)),
+          inputs: n.inputs,
+          final: !!n.final,
+        };
       }),
     };
   }
@@ -945,7 +1057,7 @@
     const steps = r.order.map(function (id) {
       const s = r.steps[id];
       const n = E.nodeOf(r, id);
-      const out = { id: id, label: n.label, profile: n.profileName, status: s.status };
+      const out = { id: id, label: n.label, profile: n.profileName, model: E.agentText(n.agent), status: s.status };
       if (full) {
         out.inputs = n.inputs;
         out.result = s.status === 'succeeded' ? s.out : null;
@@ -968,6 +1080,7 @@
     };
     if (r.finishedAt) o.finishedAt = new Date(r.finishedAt).toISOString();
     if (r.error) o.error = r.error;
+    if (r.agentsIgnored) o.note = 'Этот harnessly не запускает шаги на выбранных моделях: они шли на агенте чата с моделью по умолчанию';
     if (full) {
       o.task = r.task;
       o.folder = E.runDir(r.id);
@@ -1001,7 +1114,8 @@
         name: 'workflows_list',
         description:
           'Воркфлоу человека из приложения «Воркфлоу»: короткое имя (workflow), название, описание и шаги ' +
-          '(id, название, профиль, от каких шагов берёт вход, итоговый ли).',
+          '(id, название, профиль, модель — «агент модель усилие», null — как у этого чата, от каких шагов берёт вход, ' +
+          'итоговый ли).',
         inputSchema: { type: 'object', properties: {} },
         annotations: { readOnlyHint: true },
       },
@@ -1105,6 +1219,7 @@
     await loadLibrary();
     await reloadDay();
     await loadRuns();
+    await M.loadModels();
     M.ready = true;
 
     hl.on('storage', function (ev) {
@@ -1134,7 +1249,7 @@
     });
     hl.on('visibility', function (ev) {
       if (ev && ev.visible) {
-        Promise.all([loadRuns(), reloadDay(), reloadSettings()])
+        Promise.all([loadRuns(), reloadDay(), reloadSettings(), M.loadModels()])
           .then(function () {
             emit('runs');
             kick();

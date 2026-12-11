@@ -449,6 +449,12 @@ html[data-theme='dark'] {
 .wf-run__steps { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .wf-attn { color: var(--wf-warn); }
 
+/* the agent and model of a profile or a step: the model and its effort side by side when there is room */
+.wf-agent { display: flex; flex-wrap: wrap; gap: 6px; }
+.wf-agent__model { flex: 2 1 180px; min-width: 0; }
+.wf-agent__effort { flex: 1 1 150px; min-width: 0; }
+.wf-agent > .hl-hint, .wf-agent > .hl-danger { flex-basis: 100%; }
+
 .wf-meta { margin: -6px 0 0; }
 .wf-taskbox summary, .wf-history summary { cursor: pointer; }
 .wf-pre {

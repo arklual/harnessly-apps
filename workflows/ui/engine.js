@@ -30,6 +30,9 @@
   var WATCH_FAILED_MS = 24 * 60 * 60 * 1000;
 
   var RUNS_DIR = '.workflows/runs';
+  /** The agent CLIs and reasoning efforts hl.agents.run takes by name (the host checks the rest against the machine). */
+  var PROVIDER_RE = /^[a-z][a-z0-9-]{0,39}$/;
+  var EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
   var WATCHED = ['running', 'waiting', 'stalled'];
   var ENDED = ['succeeded', 'failed', 'cancelled'];
 
@@ -65,6 +68,53 @@
     });
   }
 
+  // ---------------------------------------------------------------------------------------------- the agent of a step
+
+  /**
+   * An agent choice as it is kept: { provider, model?, effort? } — the agent CLI of the machine (claude, codex…), one of
+   * its models (none: the CLI's default) and a reasoning effort (none: the model's default). null is no choice: the
+   * chat's own agent with its default model.
+   */
+  function cleanAgent(a) {
+    if (!a || typeof a !== 'object') return null;
+    var provider = String(a.provider || '').trim();
+    if (!provider) return null;
+    var out = { provider: provider };
+    var model = String(a.model || '').trim();
+    if (model) out.model = model;
+    var effort = String(a.effort || '').trim();
+    if (effort) out.effort = effort;
+    return out;
+  }
+
+  /** What is wrong with a kept choice, in words; null when it may be saved. */
+  function agentProblem(a) {
+    if (a == null) return null;
+    if (typeof a !== 'object' || !PROVIDER_RE.test(String(a.provider || ''))) return 'неверно выбран агент';
+    if (a.model != null && (typeof a.model !== 'string' || !a.model.trim() || a.model.length > 200)) return 'неверно выбрана модель';
+    if (a.effort != null && EFFORTS.indexOf(a.effort) < 0) return 'неверно выбрано усилие';
+    return null;
+  }
+
+  /** The agent a step runs on: its own choice, else its profile's, else null (the chat's agent, its default model). */
+  function stepAgent(node, profile) {
+    return cleanAgent(node && node.agent) || cleanAgent(profile && profile.agent) || null;
+  }
+
+  function sameAgent(a, b) {
+    a = cleanAgent(a);
+    b = cleanAgent(b);
+    if (!a || !b) return a === b;
+    return a.provider === b.provider && (a.model || '') === (b.model || '') && (a.effort || '') === (b.effort || '');
+  }
+
+  /** The choice as one line for the agent of the chat and the logs: «codex gpt-5.5 high»; null for none. */
+  function agentText(a) {
+    a = cleanAgent(a);
+    if (!a) return null;
+    return [a.provider, a.model || '(по умолчанию)', a.effort].filter(Boolean).join(' ');
+  }
+
   // ---------------------------------------------------------------------------------------------- what may be saved
 
   /** Why a step profile cannot be saved; empty when it can. */
@@ -77,6 +127,8 @@
     var ins = String(p.instructions || '').trim();
     if (!ins) out.push('Нужны инструкции');
     else if (ins.length > MAX_INSTRUCTIONS) out.push('Инструкции длиннее ' + MAX_INSTRUCTIONS + ' знаков');
+    var bad = agentProblem(p.agent);
+    if (bad) out.push('Модель профиля: ' + bad);
     return out;
   }
 
@@ -108,6 +160,8 @@
       if (!String(n.prompt || '').trim()) out.push('У шага «' + label + '» пустой промпт');
       else if (n.prompt.length > MAX_STEP_PROMPT) out.push('Промпт шага «' + label + '» длиннее ' + MAX_STEP_PROMPT + ' знаков');
       if (!known.has(n.profile)) out.push('У шага «' + label + '» не выбран профиль');
+      var bad = agentProblem(n.agent);
+      if (bad) out.push('У шага «' + label + '» ' + bad);
       if (n.inputs.length > G.MAX_INPUTS) out.push('У шага «' + label + '» больше ' + G.MAX_INPUTS + ' входов');
     });
     return uniq(out);
@@ -139,7 +193,9 @@
   /**
    * A run of a workflow on a task: the record the chat keeps (the graph as it was, without prompts, and a step per
    * node) and the snapshot the starts read (prompts and the profiles' instructions as they were when it started).
-   * opts = { id, workflow, profiles, task, now, notifyChat, startedBy }.
+   * Each step keeps the agent it runs on (its own, else its profile's), fixed for the run. opts = { id, workflow,
+   * profiles, task, now, notifyChat, startedBy, models }; models: false is a host that cannot start a chat on another
+   * model, where the steps run on the chat's agent and the run says it left their choice aside (agentsIgnored).
    */
   function newRun(opts) {
     var wf = opts.workflow;
@@ -156,6 +212,12 @@
     var order = G.validateGraph(wf.nodes).map(function (n) {
       return n.id;
     });
+    var chosen = 0;
+    var agentOf = function (n) {
+      var a = stepAgent(n, byId.get(n.profile));
+      if (a) chosen++;
+      return opts.models === false ? null : a;
+    };
     var run = {
       v: 1,
       id: opts.id,
@@ -182,10 +244,12 @@
           position: n.position ? { x: n.position.x, y: n.position.y } : null,
           profileName: p.name,
           color: p.color || 'gray',
+          agent: agentOf(n),
         };
       }),
       steps: {},
     };
+    if (opts.models === false && chosen) run.agentsIgnored = true;
     wf.nodes.forEach(function (n) {
       run.steps[n.id] = newStep(run.id, n.id, 1);
     });
@@ -199,6 +263,7 @@
           prompt: n.prompt,
           inputs: n.inputs.slice(),
           profile: { name: p.name, description: p.description || '', instructions: p.instructions },
+          agent: nodeOf(run, n.id).agent,
         };
       }),
     };
@@ -214,6 +279,19 @@
     var s = run.steps[nodeId];
     var attempt = s && s.attempt > 1 ? ' (' + s.attempt + ')' : '';
     return (labelOf(run, nodeId) + attempt + ' — ' + wf).slice(0, 110) + ' · ' + run.short;
+  }
+
+  /** What hl.agents.run gets for a step: the title of its chat and, when the step has one, its agent and model. */
+  function runOptions(run, nodeId) {
+    var o = { title: stepTitle(run, nodeId) };
+    var n = nodeOf(run, nodeId);
+    var a = cleanAgent(n && n.agent);
+    if (a) {
+      o.provider = a.provider;
+      if (a.model) o.model = a.model;
+      if (a.effort) o.effort = a.effort;
+    }
+    return o;
   }
 
   // ---------------------------------------------------------------------------------------------- moving on
@@ -597,6 +675,13 @@
     RECOVER_AFTER_MS: RECOVER_AFTER_MS,
     MAX_START_ATTEMPTS: MAX_START_ATTEMPTS,
     RUNS_DIR: RUNS_DIR,
+    EFFORTS: EFFORTS,
+    cleanAgent: cleanAgent,
+    agentProblem: agentProblem,
+    stepAgent: stepAgent,
+    sameAgent: sameAgent,
+    agentText: agentText,
+    runOptions: runOptions,
     runDir: runDir,
     outPath: outPath,
     finalPath: finalPath,

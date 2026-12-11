@@ -224,8 +224,12 @@
   /** The model changed: lists and the run follow it; an editor keeps what the person types. */
   function refresh(what) {
     if (what === 'agents' || what === 'driver') return;
-    renderTop();
     const sc = ui.screen;
+    if (what === 'models' && sc && sc.onModels) {
+      if (!typingInMain()) sc.onModels();
+      return;
+    }
+    renderTop();
     if (!sc) {
       if (what === 'files') return;
       if (typingInMain()) {
@@ -255,6 +259,94 @@
       return h('div', { class: 'wf-note wf-note--warn' }, 'Приложению не дан запуск агентов (agents.run): прогоны не начнутся. Проверьте его права в «О приложении».');
     }
     return null;
+  }
+
+  // ------------------------------------------------------------------------------------------------ the model of a step
+
+  /**
+   * The choice of the agent and model: the machine's agent CLIs with their models, and the effort when the model takes
+   * one. value is the kept choice (null: the first option, inherit); onChange gets the new choice, null for inherit.
+   */
+  function agentPicker(value, inherit, onChange) {
+    const cur = E.cleanAgent(value);
+    const can = M.canChooseModels() && !!M.models;
+    const key = function (a) {
+      return a.provider + '|' + (a.model || '');
+    };
+    const sel = h('select', { class: 'hl-input wf-agent__model', 'aria-label': 'Модель', disabled: !can });
+    sel.append(h('option', { value: '' }, inherit));
+    const known = new Set(['']);
+    if (can) {
+      M.models.agents.forEach(function (ag) {
+        const ready = ag.status === 'ready';
+        const note = ready ? '' : ag.status === 'login-required' ? ' — не вошёл в аккаунт' : ' — не установлен';
+        const group = h('optgroup', { label: M.providerLabel(ag.provider) + note, disabled: !ready });
+        group.append(h('option', { value: ag.provider + '|' }, M.providerLabel(ag.provider) + ': модель по умолчанию'));
+        known.add(ag.provider + '|');
+        ag.models.forEach(function (m) {
+          group.append(h('option', { value: ag.provider + '|' + m.id, title: m.hint || null }, m.label || m.id));
+          known.add(ag.provider + '|' + m.id);
+        });
+        sel.append(group);
+      });
+    }
+    if (cur && !known.has(key(cur))) {
+      sel.append(h('option', { value: key(cur) }, M.agentLabel(cur, true) + (can ? ' — нет на этой машине' : '')));
+    }
+    sel.value = cur ? key(cur) : '';
+    sel.addEventListener('change', function () {
+      if (!sel.value) return onChange(null);
+      const at = sel.value.indexOf('|');
+      const model = sel.value.slice(at + 1);
+      onChange(model ? { provider: sel.value.slice(0, at), model: model } : { provider: sel.value.slice(0, at) });
+    });
+    const box = h('div', { class: 'wf-agent' }, sel);
+    const m = cur && cur.model ? M.modelOf(cur) : null;
+    if (can && m && m.efforts.length) {
+      const eff = h('select', { class: 'hl-input wf-agent__effort', 'aria-label': 'Усилие' });
+      eff.append(h('option', { value: '' }, 'Усилие по умолчанию' + (m.defaultEffort ? ' (' + M.effortLabel(m.defaultEffort) + ')' : '')));
+      m.efforts.forEach(function (e) {
+        eff.append(h('option', { value: e }, 'Усилие: ' + M.effortLabel(e)));
+      });
+      if (cur.effort && m.efforts.indexOf(cur.effort) < 0) eff.append(h('option', { value: cur.effort }, 'Усилие: ' + M.effortLabel(cur.effort)));
+      eff.value = cur.effort || '';
+      eff.addEventListener('change', function () {
+        const next = { provider: cur.provider, model: cur.model };
+        if (eff.value) next.effort = eff.value;
+        onChange(next);
+      });
+      box.append(eff);
+    }
+    if (!M.canChooseModels()) {
+      box.append(h('span', { class: 'hl-hint' }, 'Этот harnessly не запускает шаги на других моделях (нужен хост с agents.models): все шаги идут на агенте чата с моделью по умолчанию.'));
+    } else {
+      const issue = M.agentIssue(cur);
+      if (issue) box.append(h('span', { class: 'hl-danger wf-small' }, issue + ': шаг не запустится.'));
+    }
+    return box;
+  }
+
+  /** What the person should know before a start about the models of its steps. */
+  function agentNotes(wf) {
+    const chosen = wf.nodes.filter(function (n) {
+      return E.stepAgent(n, M.profileById(n.profile));
+    });
+    if (!chosen.length) return [];
+    if (!M.canChooseModels()) {
+      return ['У шагов выбраны модели, но этот harnessly не запускает шаги на них: все шаги пойдут на агенте чата с моделью по умолчанию.'];
+    }
+    return chosen
+      .map(function (n) {
+        const issue = M.agentIssue(E.stepAgent(n, M.profileById(n.profile)));
+        return issue ? 'Шаг «' + n.label + '»: ' + issue + '. Он не запустится.' : null;
+      })
+      .filter(Boolean);
+  }
+
+  /** The profile of a step with the model it runs on, for the canvas and the lists. */
+  function profileLine(name, agent) {
+    const model = M.agentLabel(agent, true);
+    return model ? name + ' · ' + model : name;
   }
 
   // ------------------------------------------------------------------------------------------------ workflows
@@ -397,6 +489,9 @@
         n + ' ' + plural(n, 'шаг', 'шага', 'шагов') + ' — столько же чатов. Сегодня запущено ' + M.startsToday() + ' из ' + M.dayLimit + '.' +
           (n > left ? ' На все шаги лимита сегодня не хватит.' : ''),
       ),
+      agentNotes(wf).map(function (note) {
+        return h('p', { class: 'wf-attn wf-small' }, note);
+      }),
       st.error ? errorLine : null,
       h(
         'div',
@@ -473,6 +568,7 @@
   // ------------------------------------------------------------------------------------------------ the editor of a workflow
 
   function openWorkflow(id) {
+    M.loadModels();
     const wf = id ? M.workflowById(id) : null;
     const draft = wf ? clone(wf) : { id: null, slug: '', name: '', description: '', nodes: [] };
     if (!wf && M.profiles.length) {
@@ -596,7 +692,12 @@
       hint: 'Тяните от правой точки шага на другой шаг, чтобы передать ему результат. Ctrl + колесо — масштаб, Delete — удалить выбранное.',
       describe: function (n) {
         const p = M.profileById(n.profile);
-        return { profile: p ? p.name : 'нет профиля', color: p ? p.color : 'gray', sub: firstLine(n.prompt, 40), final: n.final };
+        return {
+          profile: p ? profileLine(p.name, E.stepAgent(n, p)) : 'нет профиля',
+          color: p ? p.color : 'gray',
+          sub: firstLine(n.prompt, 40),
+          final: n.final,
+        };
       },
       onSelect: function (id) {
         sc.selected = id;
@@ -843,6 +944,17 @@
           ),
         );
       });
+      const prof = M.profileById(n.profile);
+      const model = agentPicker(
+        n.agent,
+        'Как в профиле: ' + (M.agentLabel(prof && prof.agent) || 'агент чата, модель по умолчанию'),
+        function (a) {
+          if (a) n.agent = a;
+          else delete n.agent;
+          changed();
+          drawInspector();
+        },
+      );
       const prompt = h('textarea', {
         class: 'hl-input wf-prompt',
         rows: 7,
@@ -908,6 +1020,7 @@
         h('h2', { class: 'hl-h wf-insp__h' }, 'Шаг'),
         field('Название', label),
         h('div', { class: 'hl-field' }, h('span', { class: 'hl-label' }, 'Профиль'), profiles),
+        h('div', { class: 'hl-field' }, h('span', { class: 'hl-label' }, 'Модель'), model),
         field('Промпт шага', prompt),
         h(
           'div',
@@ -950,6 +1063,10 @@
       save.disabled = !dirty();
     }
 
+    sc.onModels = function () {
+      canvas.setNodes(d.nodes);
+      drawInspector();
+    };
     canvas.setNodes(d.nodes);
     if (sc.selected) canvas.select(sc.selected, true);
     setTimeout(function () {
@@ -992,7 +1109,14 @@
         h(
           'article',
           { class: 'hl-card wf-card' },
-          h('div', { class: 'wf-card__head' }, chip(p.name, p.color), h('span', { class: 'hl-spacer' }), h('span', { class: 'hl-hint' }, users.length ? 'в ' + users.length + ' ' + plural(users.length, 'воркфлоу', 'воркфлоу', 'воркфлоу') : 'не используется')),
+          h(
+            'div',
+            { class: 'wf-card__head' },
+            chip(p.name, p.color),
+            p.agent ? h('span', { class: 'hl-hint', title: 'Модель шагов с этим профилем' }, M.agentLabel(p.agent)) : null,
+            h('span', { class: 'hl-spacer' }),
+            h('span', { class: 'hl-hint' }, users.length ? 'в ' + users.length + ' ' + plural(users.length, 'воркфлоу', 'воркфлоу', 'воркфлоу') : 'не используется'),
+          ),
           p.description ? h('p', { class: 'hl-muted wf-card__desc' }, p.description) : null,
           h('p', { class: 'wf-card__excerpt' }, firstLine(p.instructions, 140)),
           h('div', { class: 'hl-row wf-card__actions' }, btn('Изменить', function () {
@@ -1032,8 +1156,9 @@
   }
 
   function openProfile(id) {
+    M.loadModels();
     const p = id ? M.profileById(id) : null;
-    const draft = p ? clone(p) : { id: null, name: '', color: 'blue', description: '', instructions: '' };
+    const draft = p ? clone(p) : { id: null, name: '', color: 'blue', description: '', instructions: '', agent: null };
     go('profiles', { kind: 'profile', draft: draft, base: JSON.stringify(draft) });
   }
 
@@ -1068,6 +1193,20 @@
       });
     }
     drawColors();
+    const agentBox = h('div', { class: 'hl-field' });
+    function drawAgent() {
+      agentBox.replaceChildren(
+        h('span', { class: 'hl-label' }, 'Модель'),
+        agentPicker(d.agent, 'Как у чата: его агент, модель по умолчанию', function (a) {
+          d.agent = a;
+          drawAgent();
+          changed();
+        }),
+        h('span', { class: 'hl-hint' }, 'Для всех шагов с этим профилем; шаг может выбрать свою в редакторе воркфлоу.'),
+      );
+    }
+    drawAgent();
+    sc.onModels = drawAgent;
     const instructions = h('textarea', {
       class: 'hl-input wf-instructions',
       rows: 14,
@@ -1115,7 +1254,8 @@
           d.description = v;
           changed();
         }, 300)),
-        field('Инструкции', instructions, 'Идут первыми в сообщении каждого шага с этим профилем. Модель и права у всех шагов — как у агента чата.'),
+        agentBox,
+        field('Инструкции', instructions, 'Идут первыми в сообщении каждого шага с этим профилем.'),
         problemsBox,
       ),
     );
@@ -1310,6 +1450,9 @@
       });
     }
     if (r.status === 'failed' && r.error) banners.push(h('div', { class: 'wf-note wf-note--bad', role: 'alert' }, r.error));
+    if (r.agentsIgnored) {
+      banners.push(h('div', { class: 'wf-note' }, 'Этот harnessly не запускает шаги на выбранных моделях: шаги шли на агенте чата с моделью по умолчанию.'));
+    }
 
     if (!sc.canvasHost) {
       sc.canvasHost = h('div', { class: 'wf-canvas-host wf-canvas-host--run' });
@@ -1318,7 +1461,7 @@
         describe: function (n) {
           const cur = M.runs.get(sc.id);
           const s = cur ? cur.steps[n.id] : null;
-          return { profile: n.profileName, color: n.color, sub: s ? STEP_WORDS[s.status] : '', status: s ? s.status : null, final: n.final };
+          return { profile: profileLine(n.profileName, n.agent), color: n.color, sub: s ? STEP_WORDS[s.status] : '', status: s ? s.status : null, final: n.final };
         },
         edgeClass: function (source, target) {
           const cur = M.runs.get(sc.id);
@@ -1354,7 +1497,7 @@
             } },
             h('span', { class: 'wf-pip wf-pip--' + s.status }),
             h('span', { class: 'wf-steprow__label' }, n.label),
-            h('span', { class: 'hl-hint wf-steprow__profile' }, n.profileName),
+            h('span', { class: 'hl-hint wf-steprow__profile' }, profileLine(n.profileName, n.agent)),
             h('span', { class: 'hl-spacer' }),
             h('span', { class: 'wf-steprow__status' }, STEP_WORDS[s.status]),
           ),
@@ -1394,7 +1537,14 @@
     return h(
       'section',
       { class: 'hl-card wf-step', 'aria-label': 'Шаг ' + n.label },
-      h('div', { class: 'wf-step__head' }, chip(n.label, n.color, n.final), h('span', { class: 'hl-muted' }, n.profileName), h('span', { class: 'hl-spacer' }), pill(s.status)),
+      h(
+        'div',
+        { class: 'wf-step__head' },
+        chip(n.label, n.color, n.final),
+        h('span', { class: 'hl-muted' }, n.profileName + (n.agent ? ' · ' + M.agentLabel(n.agent) : '')),
+        h('span', { class: 'hl-spacer' }),
+        pill(s.status),
+      ),
       h('p', { class: s.status === 'failed' ? 'hl-danger' : 'hl-text' }, stepNote(r, id)),
       h(
         'div',
