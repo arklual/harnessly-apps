@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Коворкинг</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="stage" id="stage">
+  <canvas id="room" width="320" height="200"></canvas>
+  <header class="top">
+    <h1>Коворкинг</h1>
+    <div class="counts" id="counts"></div>
+    <span class="updated" id="updated"></span>
+    <div class="views" id="views" role="radiogroup" aria-label="Вид">
+      <button type="button" data-view="room" role="radio" title="Комната"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M0 4h3v1H0zM5 4h3v1H5zM1 5h1v2H1zM6 5h1v2H6zM0 1h8v1H0z"/></svg></button>
+      <button type="button" data-view="split" role="radio" title="Комната и табло"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M0 1h4v6H0zM5 1h3v1H5zM5 3h3v1H5zM5 5h3v1H5z"/></svg></button>
+      <button type="button" data-view="board" role="radio" title="Табло: каждый агент словами"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M0 1h8v1H0zM0 3h8v1H0zM0 5h8v1H0zM0 7h5v1H0z"/></svg></button>
+    </div>
+    <div class="cfg" id="cfg">
+      <button id="cfgBtn" type="button" title="Комната: масштаб, столы, рассадка" aria-label="Настройки комнаты" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M3 0h2v1h1v1h1v1h1v2H7v1H6v1H5v1H3V7H2V6H1V5H0V3h1V2h1V1h1zM3 3v2h2V3z"/></svg></button>
+      <div id="cfgMenu" class="cmenu" role="menu" hidden></div>
+    </div>
+    <div class="radio off" id="radio">
+      <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+      <button id="rPrev" type="button" title="Предыдущая станция" aria-label="Предыдущая станция"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1h1v6H1zM7 1v6L3 4z"/></svg></button>
+      <button id="rPlay" type="button" class="play" title="Играть" aria-label="Играть"><svg class="i-play" viewBox="0 0 8 8" aria-hidden="true"><path d="M2 1v6l5-3z"/></svg><svg class="i-pause" viewBox="0 0 8 8" aria-hidden="true"><path d="M2 1h1.5v6H2zM4.5 1H6v6H4.5z"/></svg></button>
+      <button id="rNext" type="button" title="Следующая станция" aria-label="Следующая станция"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M6 1h1v6H6zM1 1v6l4-3z"/></svg></button>
+      <button id="rLike" type="button" class="like" title="Нравится" aria-label="Нравится" hidden><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2h2v1h2V2h2v2H6v1H5v1H3V5H2V4H1z"/></svg></button>
+      <img id="rCover" class="cover" alt="" hidden>
+      <button id="rPick" type="button" class="rinfo" title="Выбрать станцию или Яндекс Музыку" aria-haspopup="menu" aria-expanded="false"><b id="rStation">Lofi</b><span id="rTrack">laut.fm</span></button>
+      <input id="rVol" type="range" min="0" max="100" value="45" title="Громкость" aria-label="Громкость">
+      <div id="rMenu" class="rmenu" role="menu" hidden></div>
+    </div>
+  </header>
+  <div class="notice" id="notice" hidden></div>
+  <div class="neon" id="neon"><b>klodik.tech</b><i>агенты за работой</i></div>
+  <div class="labels" id="labels"></div>
+</div>
+<aside class="board" id="board" aria-label="Табло" hidden></aside>
+<!-- Classic scripts only: the view runs in an opaque-origin frame. -->
+<script src="/__hl/app-sdk.js"></script>
+<script src="radio.js"></script>
+<script src="pie.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

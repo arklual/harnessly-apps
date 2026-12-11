@@ -1,0 +1,24 @@
+{
+  "id": "klodik.coworking",
+  "name": "Коворкинг",
+  "description": "Все агенты машины за своими столами: кто работает, кто ждёт человека, кто свободен",
+  "version": "0.7.0",
+  "harnessly": ">=0.16.36",
+  "trust": "sandboxed",
+  "targets": ["chat", "pane", "app"],
+  "activation": { "on": ["manual"], "openView": "main" },
+  "permissions": ["pane.open", "agents.read", "storage", "files.read:.coworking/agents.json"],
+  "network": {
+    "resources": ["https://stream.laut.fm", "https://*.stream.laut.fm", "https://play.streamafrica.net", "https://*.streamafrica.net", "https://streams.ilovemusic.de", "https://*.radiohost.de", "https://stream.nightride.fm", "https://radio.plaza.one", "https://api.music.yandex.net", "https://*.storage.yandex.net", "https://*.strm.yandex.net", "https://strm.yandex.ru", "https://*.strm.yandex.ru", "https://avatars.yandex.net"],
+    "connect": ["https://api.laut.fm"],
+    "reason": "lofi radio streams for the room, the name of the track playing on laut.fm, and the tracks and covers of the person's Yandex Music (links made by feeder.py with their token)"
+  },
+  "agent": {
+    "instructions": "instructions.md",
+    "skills": [],
+    "tools": { "deny": [] }
+  },
+  "views": [
+    { "id": "main", "title": "Коворкинг", "entry": "ui/index.html", "targets": ["pane", "app"] }
+  ]
+}

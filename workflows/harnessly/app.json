@@ -1,0 +1,39 @@
+{
+  "id": "klodik.workflows",
+  "name": "Воркфлоу",
+  "description": "Визуальные воркфлоу агентов: шаги на схеме, у каждого своя роль. Шаги без общих входов идут параллельно отдельными чатами под этим, результат каждого передаётся следующим. Порт Visual Workflows из BB. Запуск агентов нужен, чтобы шаги становились чатами; фоновая работа — чтобы прогон шёл дальше, пока чат открыт, а окно приложения закрыто.",
+  "version": "0.1.0",
+  "harnessly": ">=0.16.550",
+  "trust": "sandboxed",
+  "targets": ["chat", "pane", "app"],
+  "activation": { "on": ["manual"], "openView": "main" },
+  "permissions": [
+    "storage",
+    "agents.read",
+    "agents.run",
+    "pane.open",
+    "files.read:.workflows/**",
+    "files.write:.workflows/**",
+    "files.write:.workflows/.gitignore",
+    "files.watch",
+    "tools.page",
+    "chat.prompt",
+    "background"
+  ],
+  "budget": { "runsPerDay": 20 },
+  "settings": {
+    "type": "object",
+    "properties": {
+      "stepTimeoutMinutes": {
+        "type": "integer",
+        "title": "Тайм-аут шага, минут",
+        "description": "Шаг без результата дольше этого помечается застрявшим: агент не останавливается, его можно дождаться или начать шаг заново. 0 — без тайм-аута.",
+        "minimum": 0,
+        "maximum": 1440,
+        "default": 60
+      }
+    }
+  },
+  "agent": { "instructions": "instructions.md" },
+  "views": [{ "id": "main", "title": "Воркфлоу", "entry": "ui/index.html", "targets": ["pane", "app"] }]
+}
